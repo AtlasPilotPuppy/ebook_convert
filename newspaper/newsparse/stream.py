@@ -5,9 +5,12 @@ import re
 from . import pdfobj
 
 TOKEN = re.compile(rb"""\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)|<<|>>|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/<>\[\]()]*|%[^\r\n]*|[^\s/<>\[\]()%]+""", re.S)
-NUM = re.compile(rb"^[-+]?(\d+\.?\d*|\.\d+)$")
+# written so that a number can be matched in one way only: the file is untrusted, and backtracking is its lever
+NUM = re.compile(rb"^[-+]?(\d+(?:\.\d*)?|\.\d+)$")
 # runs of path drawing ("12 30 l"): they place no text and can be most of a page, so they are cut before reading
-PATHS = re.compile(rb"(?:(?<![^\s])(?:-?(?:\d+\.?\d*|\.\d+)\s+){2,6}(?:[mlcvy]|re)(?![^\s])\s*)+")
+PATHS = re.compile(rb"(?:(?<![^\s])(?:-?(?:\d+(?:\.\d*)?|\.\d+)\s+){2,6}(?:[mlcvy]|re)(?![^\s])\s*)+")
+# per page: forms can draw forms many times over, so what is read and found is bounded
+MAX_FORMS, MAX_BYTES, MAX_SHOWS = 20000, 512 << 20, 500000
 
 
 def mul(a, b):
@@ -38,10 +41,14 @@ class Doc:
         """[(x, y, bt, form)] in PDF points, in drawing order; page counts from 1"""
         num = self.pages[page - 1]
         out, counter = [], [0]
-        self._run(pdfobj.content(self.objs, num), self.xobjects(self.objs[num][0]), [1, 0, 0, 1, 0, 0], 0, out, counter, 0)
+        self.spent = [0, 0]  # forms drawn, bytes read
+        self._run(pdfobj.content(self.objs, num), self.xobjects(self.objs[num][0]), [1, 0, 0, 1, 0, 0], 0, out, counter, ())
         return out
 
-    def _run(self, data, xobj, ctm, form, out, counter, depth):
+    def _run(self, data, xobj, ctm, form, out, counter, active):
+        self.spent[1] += len(data)
+        if self.spent[1] > MAX_BYTES or len(out) > MAX_SHOWS:
+            raise ValueError("a page draws too much")
         stack, args, saved = [], [], []
         tm = lm = [1, 0, 0, 1, 0, 0]
         leading, bt = 0.0, 0
@@ -79,12 +86,16 @@ class Doc:
                     tm = lm = mul([1, 0, 0, 1, 0, -leading], lm)
                 m = mul(tm, ctm)
                 out.append((m[4], m[5], bt, form))
-            elif t == b"Do" and args and depth < 6:
+            elif t == b"Do" and args and len(active) < 6:
                 ref = xobj.get(args[-1]) if isinstance(args[-1], bytes) else None
-                if ref is not None:
+                if ref is not None and ref not in active:  # a form that draws itself is not followed
                     head, raw = self.objs[ref]
                     if raw is not None and re.search(rb"/Subtype\s*/Form", head):
                         mm = re.search(rb"/Matrix\s*\[([^\]]*)\]", head)
                         matrix = [float(v) for v in mm.group(1).split()] if mm else [1, 0, 0, 1, 0, 0]
-                        self._run(pdfobj.inflate(head, raw), self.xobjects(head) or xobj, mul(matrix, ctm), ref, out, counter, depth + 1)
+                        self.spent[0] += 1
+                        if self.spent[0] > MAX_FORMS:
+                            raise ValueError("a page draws too many forms")
+                        self._run(pdfobj.inflate(head, raw), self.xobjects(head) or xobj, mul(matrix, ctm), ref, out, counter,
+                                  active + (ref,))
             args = []

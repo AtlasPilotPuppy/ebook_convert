@@ -1,6 +1,11 @@
-"""Just enough PDF reading to look at page content streams (stdlib only)."""
+"""Just enough PDF reading to look at page content streams (stdlib only).
+The file is untrusted: what a stream may unpack to and how far a tree may reach are bounded."""
 import re
 import zlib
+
+MAX_STREAM = 256 << 20     # one stream, unpacked (a real page full of charts reached 70 MB)
+MAX_DOCUMENT = 512 << 20   # all object streams together
+MAX_PAGES = 5000
 
 def load(path):
     with open(path, "rb") as f:
@@ -8,6 +13,8 @@ def load(path):
     objs = {}
     for m in re.finditer(rb"(?<![0-9])(\d+)\s+(\d+)\s+obj\b", data):
         end = data.find(b"endobj", m.end())
+        if end < 0:
+            break
         body = data[m.end():end]
         s = re.search(rb"stream\r?\n", body)
         if s:
@@ -16,9 +23,13 @@ def load(path):
             objs[int(m.group(1))] = (body[:s.start()], data[start:stop])
         else:
             objs[int(m.group(1))] = (body, None)
+    unpacked = 0
     for num, (head, raw) in list(objs.items()):
         if raw is not None and re.search(rb"/Type\s*/ObjStm", head):
             d = inflate(head, raw)
+            unpacked += len(d)
+            if unpacked > MAX_DOCUMENT:
+                raise ValueError("object streams unpack to too much")
             n, first = int(re.search(rb"/N\s+(\d+)", head).group(1)), int(re.search(rb"/First\s+(\d+)", head).group(1))
             nums = [int(x) for x in d[:first].split()]
             for i in range(n):
@@ -30,18 +41,24 @@ def load(path):
 def inflate(head, raw):
     if b"FlateDecode" in head:
         d = zlib.decompressobj()
-        return d.decompress(raw)
+        out = d.decompress(raw, MAX_STREAM)
+        if d.unconsumed_tail:
+            raise ValueError("a stream unpacks to too much")
+        return out
     return raw
 
 def pages(objs):
     root = next(h for h, _ in objs.values() if re.search(rb"/Type\s*/Catalog", h))
-    out = []
-    def walk(n):
+    out, seen = [], set()
+    def walk(n, depth=0):
+        if n in seen or depth > 64 or len(out) >= MAX_PAGES:
+            raise ValueError("the page tree loops or is too large")
+        seen.add(n)
         head = objs[n][0]
         kids = re.search(rb"/Kids\s*\[([^\]]*)\]", head)
         if kids:
             for k in re.findall(rb"(\d+)\s+0\s+R", kids.group(1)):
-                walk(int(k))
+                walk(int(k), depth + 1)
         else:
             out.append(n)
     walk(int(re.search(rb"/Pages\s+(\d+)\s+0\s+R", root).group(1)))
@@ -53,4 +70,10 @@ def content(objs, page):
     refs = [int(x) for x in re.findall(rb"(\d+)\s+0\s+R", m.group(1))]
     if len(refs) == 1 and objs[refs[0]][1] is None:
         refs = [int(x) for x in re.findall(rb"(\d+)\s+0\s+R", objs[refs[0]][0])]
-    return b"\n".join(inflate(*objs[r]) for r in refs)
+    parts, size = [], 0
+    for r in refs:
+        parts.append(inflate(*objs[r]))
+        size += len(parts[-1])
+        if size > MAX_STREAM:
+            raise ValueError("a page's content is too large")
+    return b"\n".join(parts)
