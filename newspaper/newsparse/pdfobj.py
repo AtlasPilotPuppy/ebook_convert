@@ -10,8 +10,10 @@ MAX_PAGES = 5000
 def load(path):
     with open(path, "rb") as f:
         data = f.read()
-    objs = {}
+    objs, taken = {}, 0  # objects do not overlap, so their copies never add up to more than the file
     for m in re.finditer(rb"(?<![0-9])(\d+)\s+(\d+)\s+obj\b", data):
+        if m.start() < taken:  # words inside the last object or its stream
+            continue
         end = data.find(b"endobj", m.end())
         if end < 0:
             break
@@ -20,8 +22,12 @@ def load(path):
         if s:
             start = m.end() + s.end()
             stop = data.find(b"endstream", start)
+            if stop < 0:
+                break
+            taken = max(end, stop)
             objs[int(m.group(1))] = (body[:s.start()], data[start:stop])
         else:
+            taken = end
             objs[int(m.group(1))] = (body, None)
     unpacked = 0
     for num, (head, raw) in list(objs.items()):
@@ -32,9 +38,13 @@ def load(path):
                 raise ValueError("object streams unpack to too much")
             n, first = int(re.search(rb"/N\s+(\d+)", head).group(1)), int(re.search(rb"/First\s+(\d+)", head).group(1))
             nums = [int(x) for x in d[:first].split()]
+            if not 0 <= n <= len(nums) // 2:
+                raise ValueError("an object stream claims more objects than it lists")
             for i in range(n):
                 a = first + nums[2 * i + 1]
                 b = first + nums[2 * i + 3] if i + 1 < n else len(d)
+                if not first <= a <= b <= len(d):  # else one stretch of bytes could be copied for every object
+                    raise ValueError("an object stream's offsets overlap or leave it")
                 objs.setdefault(nums[2 * i], (d[a:b], None))
     return objs
 

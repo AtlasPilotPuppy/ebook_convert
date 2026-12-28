@@ -11,6 +11,7 @@ NUM = re.compile(rb"^[-+]?(\d+(?:\.\d*)?|\.\d+)$")
 PATHS = re.compile(rb"(?:(?<![^\s])(?:-?(?:\d+(?:\.\d*)?|\.\d+)\s+){2,6}(?:[mlcvy]|re)(?![^\s])\s*)+")
 # per page: forms can draw forms many times over, so what is read and found is bounded
 MAX_FORMS, MAX_BYTES, MAX_SHOWS = 20000, 512 << 20, 500000
+MAX_ARGS, MAX_SAVED = 4096, 1024  # operands waiting for an operator (the last six are used); nested q
 
 
 def mul(a, b):
@@ -47,12 +48,15 @@ class Doc:
 
     def _run(self, data, xobj, ctm, form, out, counter, active):
         self.spent[1] += len(data)
-        if self.spent[1] > MAX_BYTES or len(out) > MAX_SHOWS:
+        if self.spent[1] > MAX_BYTES:
             raise ValueError("a page draws too much")
-        stack, args, saved = [], [], []
+        stack, args = [], []
         tm = lm = [1, 0, 0, 1, 0, 0]
         leading, bt = 0.0, 0
-        for t in TOKEN.findall(PATHS.sub(b"", data)):
+        for found in TOKEN.finditer(PATHS.sub(b"", data)):  # one at a time: a list of them would dwarf the page
+            t = found.group()
+            if len(args) > MAX_ARGS:
+                del args[:-16]
             if NUM.match(t):
                 args.append(float(t))
                 continue
@@ -61,7 +65,7 @@ class Doc:
                     args.append(t[1:])
                 continue
             nums = [a for a in args if isinstance(a, float)]
-            if t == b"q":
+            if t == b"q" and len(stack) < MAX_SAVED:
                 stack.append(ctm)
             elif t == b"Q" and stack:
                 ctm = stack.pop()
@@ -85,6 +89,8 @@ class Doc:
                 if t in (b"'", b'"'):
                     tm = lm = mul([1, 0, 0, 1, 0, -leading], lm)
                 m = mul(tm, ctm)
+                if len(out) >= MAX_SHOWS:
+                    raise ValueError("a page draws too much text")
                 out.append((m[4], m[5], bt, form))
             elif t == b"Do" and args and len(active) < 6:
                 ref = xobj.get(args[-1]) if isinstance(args[-1], bytes) else None

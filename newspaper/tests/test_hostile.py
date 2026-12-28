@@ -46,6 +46,21 @@ class Hostile(unittest.TestCase):
                                  b"BT 10 20 Td (x) Tj ET " + b"/F Do " * 50))
         self.assertEqual(stream.Doc(path).shows(1), [(10.0, 20.0, 1, 5)])
 
+    def test_one_form_cannot_draw_text_without_end(self):
+        path = document(CATALOG, TREE, b"<< /Type /Page /Contents 4 0 R >>", streamed(b"", b"BT " + b"(x) Tj " * 50 + b"ET"))
+        with mock.patch.object(stream, "MAX_SHOWS", 10), self.assertRaises(ValueError):
+            stream.Doc(path).shows(1)
+
+    def test_object_offsets_that_overlap_are_refused(self):
+        inner = b"7 9 8 0 " + b"x" * 100  # the second object starts before the first
+        head = b"/Type /ObjStm /N 2 /First 8"
+        with self.assertRaises(ValueError):
+            pdfobj.load(document(streamed(head, inner)))
+
+    def test_object_headers_inside_an_object_are_not_copied_again(self):
+        nested = b"".join(b" %d 0 obj" % n for n in range(100, 2100)) + b" << >>"
+        self.assertEqual(sorted(pdfobj.load(document(nested))), [1])
+
     def test_long_digit_strings_do_not_backtrack(self):
         started = time.monotonic()
         stream.NUM.match(b"1" * 100000 + b"x")
