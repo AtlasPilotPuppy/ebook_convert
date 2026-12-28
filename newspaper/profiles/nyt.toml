@@ -1,0 +1,20 @@
+# Publication profile: everything the parser needs to know about this paper's typesetting.
+body = '^NYTImperial(-Italic|-Semibold|-Bold)?'
+body_sizes = [12, 14]
+head = '^NYTCheltenham(?!Wide)|^NYTFranklin-(ExtraBold|Bold|Semibold|Medium|Light)'
+head_min = 16
+drop = 'NYTClassified|NYTStock|Dingbat'
+jump_out = '(?i:continued on) (?i:page\s+([A-Z]?\d+)|following page)'
+jump_in = '(?i:(?:continued )?from) (?i:page\s+([A-Z]?\d+)|preceding page)'
+sections = '\b(U\.S\. NEWS|WORLD NEWS|OPINION|PERSONAL JOURNAL|ARTS IN REVIEW|SPORTS|BUSINESS & FINANCE|BUSINESS NEWS|TECHNOLOGY|MARKETS|HEARD ON THE STREET|WORLD WATCH|INTERNATIONAL|NATIONAL|OBITUARIES|OP-ED|EDITORIAL|BUSINESS|ARTS|STYLES|BOOK REVIEW)\b'
+caption_faces = [['^NYTCheltenhamWide', 14, 15], ['^NYTImperial-Semibold$', 12, 12]]
+caption_credit = ['^NYTCheltenhamWide', 6, 8]
+
+[section_codes]
+AR = 'ARTS & LEISURE'
+BU = 'BUSINESS'
+ST = 'STYLES'
+SR = 'SUNDAY OPINION'
+RE = 'REAL ESTATE'
+MB = 'METROPOLITAN'
+BR = 'BOOK REVIEW'

@@ -1,0 +1,11 @@
+# Drafted by claude-sonnet-5-6 from typeface statistics of one issue; not hand-edited.
+body = '^LAText(-(Italic|Bold|BoldItalic|Semibold|SemiBold|SemiboldItalic|SemiBoldItalic))?$'
+body_sizes = [12, 12]
+head = '^LAHeadline'
+head_min = 18
+jump_out = '^\s*\[?\s*(?:See|SEE|Turn|TURN)\b[^\]]*?\b([A-Z]\d{1,2})\s*\]'
+jump_in = '\b(?:from|FROM)\s+(?:(?:Page|PAGE)\s+)?([A-Z]\d{1,2})\s*\]'
+sections = 'THE WORLD|THE NATION|CALIFORNIA|BUSINESS|OPINION VOICES|OPINION|SPORTS|CALENDAR'
+deck_faces = [['^LADeck$', 19, 27]]
+caption_faces = [['^Belizio$', 13, 13], ['^Belizio$', 11, 11]]
+caption_credit = ['^LAText$', 7, 9]

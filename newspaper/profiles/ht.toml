@@ -1,0 +1,15 @@
+# Drafted by claude-sonnet-5-6, then hand edited from tuning pages only: the condensed headline face,
+# head_min 23 -> 18, the bold-sans byline and the arrow that points to the continuation page.
+body = '^Sueca$'
+body_sizes = [11, 12]
+head = '^(SuecaBn(-Light|-Extrabold)?|SuecaHd|SuecaSlab|SuecaSans-Light|BerninoSans-Condensed(Bold)?)$'
+head_min = 18
+drop = '^(TimesNewRomanPS(MT)?|Helvetica(-Condensed-Black)?|Knockout-.*)$'
+byline = '^(?!letters@)[A-Z][A-Za-z.,’ &-]{3,70}$|^and [A-Z]'
+byline_faces = [['^BerninoSans-NarrowBold$', 12, 12]]
+jump_out = '(?:continued on\s*)?→\s*P?\s*(\d+)|(?i:\bstory on page)\s*(\d+)'
+sections = '(?i)\b(Metro|News|Corporate Buzz)\b'
+caption_faces = [['^SuecaHd-Bold|^SuecaSlab-Bold|^BerninoSans-NarrowSbold$', 9, 13]]
+caption_credit = ['^BerninoSans-Narrow(Sbold)?$', 8, 9]
+# Added by hand: on the pages of continuations each part opens with a small title in capitals.
+jump_heads = [['^BerninoSans-NarrowBold$', 15, 15]]

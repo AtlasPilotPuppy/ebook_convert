@@ -1,0 +1,14 @@
+# Publication profile: everything the parser needs to know about this paper's typesetting.
+body = '^(DJ5)?Exchange'
+body_sizes = [12, 14]
+head = 'Escrow|^Exchange|^DJ5Exchange|^RetinaBold|^RetinaBook|^RetinaNarrow(Book|Light|Med)$'
+head_min = 19
+skip_head = 'Daily Crossword|^Edited by '
+
+drop = '^Helvetica|AgReg|RetinaNr-(Light|Medium)$|Dingbat'
+jump_out = 'Please turn to (?:page\s+)?([A-Z]\d+|Page One)'
+jump_in = 'Continued [Ff]rom (?:[Pp]age\s+)?([A-Z]\d+|Page One)'
+sections = '\b(U\.S\. NEWS|WORLD NEWS|OPINION|PERSONAL JOURNAL|ARTS IN REVIEW|SPORTS|BUSINESS & FINANCE|BUSINESS NEWS|TECHNOLOGY|MARKETS|HEARD ON THE STREET|WORLD WATCH|INTERNATIONAL|NATIONAL|OBITUARIES|OP-ED|EDITORIAL|BUSINESS|ARTS|STYLES|BOOK REVIEW)\b'
+caption_faces = [['^Retina(Medium|Bold)$', 12, 14]]
+
+deck_faces = [['^RetinaLight$', 18, 22]]

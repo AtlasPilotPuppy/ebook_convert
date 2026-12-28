@@ -1,0 +1,12 @@
+# Drafted by claude-sonnet-5-6 from typeface statistics of one issue; not hand-edited.
+body = '^MillerDailyThree(SC)?([-,](Italic|Bold|BoldItalic|SemiBold|SemiBoldItalic))?$'
+body_sizes = [14, 14]
+head = '^(Postoni|Postoni-Light|PostoniDisplay)$'
+head_min = 20
+jump_out = '^(?:SEE|See|TURN|Turn)\b.*?\b(?:ON|On|on|TO|To|to)\s+(?:(?:PAGE|Page|page)\s+)?([A-Z]\d{1,2})\b'
+jump_in = '^(?!(?:SEE|See)\b).{1,40}?\b(?:FROM|From)\s+(?:(?:PAGE|Page|page)\s+)?([A-Z]\d{1,2})$'
+sections = 'THE NATION'
+byline = '^BY\s+[A-Z][A-Z]'
+deck_faces = [['^Postoni-Light$', 20, 20]]
+caption_faces = [['^MillerDailyThree$', 13, 13]]
+caption_credit = ['^FranklinITCStd-Light$', 9, 9]

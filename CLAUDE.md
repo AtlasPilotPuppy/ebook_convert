@@ -34,3 +34,6 @@ cargo bench                    # benchmarks (when available)
 
 ## Current Phase
 Phase 1: Foundation + PDF→EPUB MVP
+
+## Newspaper PDFs
+Work on newspaper PDF → EPUB lives in `newspaper/`; read `newspaper/CLAUDE.md` before touching it.

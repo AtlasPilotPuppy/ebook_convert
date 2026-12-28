@@ -1,0 +1,5 @@
+sidecar/target/
+__pycache__/
+*.png
+*.pdf
+*.epub

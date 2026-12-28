@@ -1,0 +1,15 @@
+# Drafted by claude-sonnet-5-6 from typeface statistics of one issue; not hand-edited.
+body = '^(?:UnifySerif-Text(?:Italic|SBd|SBdItalic|Bold|BoldItalic)?--Identity-H|UnifySans)$'
+body_sizes = [13, 14]
+head = '^(?:UnifySerif-Display(?:Bold|SBd)--Identity-H|UnifySans)$'
+head_min = 15
+drop = '^(?:ZapfDingbatsITC--Identity-H|UnifySans-Condensed(?:Bold)?--Identity-H)$'
+jump_out = '^\s*(?:See|SEE|Turn|TURN)\b.*?\b(?:Page|PAGE)\s+(\d{1,2}[A-Z]{0,3})\b'
+jump_in = '(?:Continued|CONTINUED)\s+(?:from|FROM)\b.*?\b(?:Page|PAGE)\s+(\d{1,2}[A-Z]{0,3})\b'
+sections = 'NATION & WORLD EXTRA|SPORTS EXTRA|RECENT DEATHS|NEWS IN BRIEF|NFL WEEK \d+ PREVIEW|COLLEGE FOOTBALL|\bNBA\b|\bNHL\b|\bMLB\b|SCOREBOARD|\bSPORTS\b'
+byline = "^(?:By\\s+\\S.*|FIELD LEVEL MEDIA|[A-Z][a-z]+(?: [A-Z]\\.)? (?:Mc|Mac|O['\u2019])?[A-Z][a-z]+(?:-[A-Z][a-z]+)?(?:(?:, | and )[A-Z][a-z]+(?: [A-Z]\\.)? (?:Mc|Mac|O['\u2019])?[A-Z][a-z]+(?:-[A-Z][a-z]+)?)*)$"
+caption_faces = [['^UnifySans-SemiBold--Identity-H$', 13, 14]]
+caption_credit = ['^UnifySans$', 10, 11]
+skip_head = '(?i)^(?:sports on tv|today in history|betting line|national summary|washington journal.*|face the nation.*|this week with.*|crossword|horoscopes?)$'
+# Added by hand: a teaser box ends in the section and page of the story it advertises.
+teaser = '\bIn (?:News|Money|Sports|Life|Nation),? \d{1,2}[A-Z]{1,2}\.?$'
