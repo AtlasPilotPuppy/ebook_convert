@@ -354,12 +354,7 @@ pub(super) fn graphics(
     media: Rect,
     crop: Rect,
 ) -> Result<(Vec<Shape>, Vec<Rect>)> {
-    static DATA: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-        regex::bytes::Regex::new(r#"(?-u)href="data:[^"]*""#).expect("a fixed pattern")
-    });
     let svg = poppler::page_svg(pdf, page)?;
-    // the pictures themselves are not needed
-    let svg = DATA.replace_all(&svg, &br#"href="""#[..]);
     read(&String::from_utf8_lossy(&svg), media, crop)
 }
 

@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [features]
 # Newspaper PDFs (`--newspaper PROFILE`). Off by default: without it convert-newspaper is not compiled.
-newspaper = ["dep:convert-newspaper"]
+newspaper = ["dep:convert-newspaper", "dep:libc"]
 
 [dependencies]
 convert-newspaper = { path = "../convert-newspaper", optional = true }
@@ -38,6 +38,9 @@ env_logger.workspace = true
 toml.workspace = true
 serde.workspace = true
 dirs.workspace = true
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 criterion.workspace = true

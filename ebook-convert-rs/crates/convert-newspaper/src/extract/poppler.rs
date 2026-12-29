@@ -40,6 +40,20 @@ pub(crate) fn run_tool<S: AsRef<OsStr>>(
     timeout: Duration,
     limit: u64,
 ) -> Result<Vec<u8>> {
+    run_keeping(program, args, timeout, limit, |chunk, out| {
+        out.extend_from_slice(chunk)
+    })
+}
+
+/// [`run_tool`], with `keep` choosing what of each piece of output is stored. `limit` bounds what the tool
+/// writes, not what is kept of it.
+fn run_keeping<S: AsRef<OsStr>>(
+    program: &str,
+    args: &[S],
+    timeout: Duration,
+    limit: u64,
+    mut keep: impl FnMut(&[u8], &mut Vec<u8>) + Send + 'static,
+) -> Result<Vec<u8>> {
     let failed = |reason: String| Error::Tool {
         tool: program.to_owned(),
         reason,
@@ -62,15 +76,27 @@ pub(crate) fn run_tool<S: AsRef<OsStr>>(
         .ok_or_else(|| failed("no output".into()))?;
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let read = pipe.take(limit.saturating_add(1)).read_to_end(&mut out);
-        let _ = send.send(read.map(|_| out));
+        let mut pipe = pipe.take(limit.saturating_add(1));
+        let mut chunk = vec![0; 1 << 16];
+        let (mut out, mut read) = (Vec::new(), 0u64);
+        let done = loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break Ok((out, read)),
+                Ok(n) => {
+                    read += n as u64;
+                    keep(&chunk[..n], &mut out);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => break Err(e),
+            }
+        };
+        let _ = send.send(done);
     });
-    let out = receive
+    let (out, read) = receive
         .recv_timeout(timeout)
         .map_err(|_| late())?
         .map_err(|e| failed(format!("cannot read its output: {e}")))?;
-    if out.len() as u64 > limit {
+    if read > limit {
         return Err(failed("wrote too much".into()));
     }
     let mut pause = Duration::from_micros(100);
@@ -441,10 +467,60 @@ pub(super) fn words(
     ))
 }
 
-/// The drawing of one page as SVG, from `pdftocairo`.
+/// Empties every `href="data:..."` as the drawing arrives. Pictures are written inline there and are most of the
+/// bytes; only where they sit is needed, so they are never stored.
+#[derive(Default)]
+struct WithoutPictures {
+    /// How much of [`Self::OPENING`] the last bytes matched.
+    matched: usize,
+    inside: bool,
+}
+
+impl WithoutPictures {
+    const OPENING: &'static [u8] = br#"href="data:"#;
+
+    fn keep(&mut self, mut chunk: &[u8], out: &mut Vec<u8>) {
+        while !chunk.is_empty() {
+            if self.inside {
+                // skip to the closing quote, which is kept
+                let Some(end) = chunk.iter().position(|&b| b == b'"') else {
+                    return;
+                };
+                self.inside = false;
+                chunk = &chunk[end..];
+                continue;
+            }
+            if self.matched == 0 {
+                // nothing can begin before the next `h`
+                let next = chunk.iter().position(|&b| b == b'h');
+                let (plain, rest) = chunk.split_at(next.unwrap_or(chunk.len()));
+                out.extend_from_slice(plain);
+                chunk = rest;
+            }
+            let Some((&byte, rest)) = chunk.split_first() else {
+                return;
+            };
+            chunk = rest;
+            out.push(byte);
+            self.matched = match byte {
+                b if b == Self::OPENING[self.matched] => self.matched + 1,
+                b'h' => 1,
+                _ => 0,
+            };
+            if self.matched == Self::OPENING.len() {
+                out.truncate(out.len() - b"data:".len());
+                self.matched = 0;
+                self.inside = true;
+            }
+        }
+    }
+}
+
+/// The drawing of one page as SVG, from `pdftocairo`, without the pictures themselves.
 pub(super) fn page_svg(pdf: &Path, page: i64) -> Result<Vec<u8>> {
     let page = page.to_string();
-    run(
+    let mut filter = WithoutPictures::default();
+    run_keeping(
         "pdftocairo",
         &[
             OsStr::new("-svg"),
@@ -455,6 +531,9 @@ pub(super) fn page_svg(pdf: &Path, page: i64) -> Result<Vec<u8>> {
             pdf.as_os_str(),
             OsStr::new("-"),
         ],
+        TIMEOUT,
+        MAX_OUTPUT,
+        move |chunk, out| filter.keep(chunk, out),
     )
 }
 
@@ -511,6 +590,19 @@ mod tests {
         assert_eq!(boxes[&1].1, [1.0, 2.0, 600.0, 700.0]);
         assert!(parse_boxes("Page 1 MediaBox: 0 0 1 1\n").is_err());
         assert!(parse_boxes("Page 1 MediaBox: - 0 1 1\n").is_err());
+    }
+
+    #[test]
+    fn pictures_are_dropped_however_the_drawing_is_cut_into_pieces() {
+        let drawing = br##"<a xlink:href="data:image/png;base64,AAAA" hh href="#g1"/><i href="data:"/>hhref="data:x" h"##;
+        let expected = br##"<a xlink:href="" hh href="#g1"/><i href=""/>hhref="" h"##;
+        for size in 1..=drawing.len() {
+            let (mut filter, mut out) = (WithoutPictures::default(), Vec::new());
+            for chunk in drawing.chunks(size) {
+                filter.keep(chunk, &mut out);
+            }
+            assert_eq!(out, expected, "pieces of {size}");
+        }
     }
 
     #[test]

@@ -238,19 +238,16 @@ fn assign(runs: &[Run], shows: Vec<(f64, f64, Drawn)>) -> BTreeMap<usize, Drawn>
     out
 }
 
-/// Runs `work` on every item, a few at a time, and keeps the order.
+/// Runs `work` on every item, on the workers of the pool it is called in, and keeps the order.
 fn in_parallel<T: Sync, R: Send>(
-    pool: &rayon::ThreadPool,
     items: &[T],
     work: impl Fn(usize, &T) -> Result<R> + Sync + Send,
 ) -> Result<Vec<R>> {
-    pool.install(|| {
-        items
-            .par_iter()
-            .enumerate()
-            .map(|(i, item)| work(i, item))
-            .collect()
-    })
+    items
+        .par_iter()
+        .enumerate()
+        .map(|(i, item)| work(i, item))
+        .collect()
 }
 
 impl Extractor for Document {
@@ -272,21 +269,39 @@ impl Extractor for Document {
         let mut found = HashMap::new();
         let pdf = &self.pdf;
         let boxes = &self.boxes;
-        // the place in the list, not the first page, names the files: spans can start on the same page
-        for part in in_parallel(&pool, &spans, |i, &(first, last)| {
-            poppler::text_runs(pdf, first, last, &work.path().join(format!("t{i}")))
-        })? {
+        // none of the three tools needs another's output, so they run side by side on the same workers
+        let (texts, (bounds, drawn)) = pool.install(|| {
+            rayon::join(
+                || {
+                    in_parallel(&spans, |i, &(first, last)| {
+                        poppler::text_runs(pdf, first, last, &work.path().join(format!("t{i}")))
+                    })
+                },
+                || {
+                    rayon::join(
+                        || {
+                            in_parallel(&spans, |i, &(first, last)| {
+                                let out = work.path().join(format!("w{i}.html"));
+                                poppler::words(pdf, first, last, &out)
+                            })
+                        },
+                        || {
+                            in_parallel(&numbers, |_, n| {
+                                let (media, crop) = boxes[n];
+                                svg::graphics(pdf, *n, media, crop)
+                            })
+                        },
+                    )
+                },
+            )
+        });
+        for part in texts? {
             runs.extend(part);
         }
-        for part in in_parallel(&pool, &spans, |i, &(first, last)| {
-            poppler::words(pdf, first, last, &work.path().join(format!("w{i}.html")))
-        })? {
+        for part in bounds? {
             found.extend(part);
         }
-        let drawn = in_parallel(&pool, &numbers, |_, n| {
-            let (media, crop) = boxes[n];
-            svg::graphics(pdf, *n, media, crop)
-        })?;
+        let drawn = drawn?;
 
         let mut out = Vec::with_capacity(numbers.len());
         for (&n, (shapes, images)) in numbers.iter().zip(drawn) {

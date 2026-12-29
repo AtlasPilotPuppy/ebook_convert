@@ -176,9 +176,13 @@ fn merge_config(base: &mut ConversionOptions, from: &ConversionOptions) {
 /// Apply CLI flags on top of config-loaded options.
 /// Only overrides when the CLI flag was explicitly provided.
 fn apply_cli_overrides(opts: &mut ConversionOptions, cli: &Cli) {
-    let matches = Cli::command().get_matches_from(std::env::args_os());
+    // read a second time to learn whether --verbose was given; never exits, as under a test runner the process's
+    // arguments are not the converter's
+    let verbose_given = Cli::command()
+        .try_get_matches_from(std::env::args_os())
+        .is_ok_and(|m| m.value_source("verbose") == Some(clap::parser::ValueSource::CommandLine));
 
-    if matches.value_source("verbose") == Some(clap::parser::ValueSource::CommandLine) {
+    if verbose_given {
         opts.verbose = cli.verbose;
     }
 
@@ -283,6 +287,20 @@ fn asks_for_newspaper(args: impl IntoIterator<Item = std::ffi::OsString>) -> boo
     args.into_iter()
         .take_while(|a| a != "--")
         .any(|a| a == "--newspaper" || a.to_string_lossy().starts_with("--newspaper="))
+}
+
+/// Caps glibc's allocation arenas. A newspaper is read on many threads that each free large buffers, and with an
+/// arena per thread the freed space stays with the process: its peak memory more than halves with two. Must run
+/// before those threads start. `MALLOC_ARENA_MAX`, when set, is left in charge.
+#[cfg(feature = "newspaper")]
+fn limit_allocator_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        // SAFETY: mallopt only sets a tuning value of the allocator; no memory is touched through it
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 2);
+        }
+    }
 }
 
 /// The input plugin that reads a newspaper, from what was asked for.
@@ -390,6 +408,7 @@ fn run_conversion(
     #[cfg(feature = "newspaper")]
     let newspaper: Option<Box<dyn InputPlugin>> = match &cli.newspaper.newspaper {
         Some(profile) => {
+            limit_allocator_arenas();
             for flag in ignored_for_newspapers(cli) {
                 log::warn!("{flag} has no effect on a newspaper book");
             }
