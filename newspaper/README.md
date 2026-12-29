@@ -25,6 +25,19 @@ python3 -m newsparse parse issue.pdf --profile NAME --model none -o issue.json
 
 Profiles provided: `chitrib`, `ht`, `latimes`, `nyt`, `usatoday`, `wapo`, `wsj`.
 
+## In the converter (Rust)
+The same parser and book are in `ebook-convert-rs`, behind a cargo feature that is off by default:
+
+```sh
+cd ../ebook-convert-rs
+cargo build --release --features newspaper
+target/release/ebook-convert-rs issue.pdf issue.epub --newspaper NAME [--ads include|exclude] [--pages 1,3-5] \
+    [--newspaper-json issue.json] [--title T] [--authors "A & B"] [--language en]
+```
+The profiles of `profiles/` are built into that binary; a path to a `.toml` file or `$NEWS_PROFILES` overrides
+them. `--newspaper` makes an EPUB 3 from a PDF and nothing else; `--output-profile` is accepted and changes
+nothing. It needs the same poppler tools. There is no model tier.
+
 ## Add a publication
 The `newspaper-profile` skill walks a coding agent through drafting, testing, tuning and later re-checking a
 profile. Install it for Claude Code, Codex or both (it is linked, so it follows this repository):
@@ -69,6 +82,13 @@ python3 -m unittest discover -s tests                       # synthetic PDFs, no
 ```
 
 The key format is in `TRUTH_FORMAT.md`. Tune on the `tune` split only.
+
+## Compare two implementations
+`PARITY.md` describes the stage dumps and the command another parser must offer. `tools/reference.py OUT` writes one
+parser's output for every issue, `tools/parity.py A B` compares two such folders, and
+`tools/score.py --parser-cmd CMD` scores a command against the answer keys.
+`tools/bookcmp.py A.epub B.epub` compares two books of one issue by their contents and checks each for broken XML
+and links.
 
 ## Optional models
 `sidecar/` is a Rust scorer for SmolLM2 135M (`lm`) and BERT base next-sentence (`pair`). Build it with

@@ -43,6 +43,10 @@ jobs:
         working-directory: ebook-convert-rs
         run: cargo clippy --lib --bins --tests -- -D warnings
 
+      - name: Clippy (with the newspaper feature)
+        working-directory: ebook-convert-rs
+        run: cargo clippy -p ebook-convert -p convert-newspaper --features ebook-convert/newspaper --lib --bins --tests -- -D warnings
+
   test:
     name: Test
     needs: clippy
@@ -62,6 +66,12 @@ jobs:
       - name: Run tests
         working-directory: ebook-convert-rs
         run: cargo test --lib --bins
+
+      - name: Build and test with the newspaper feature
+        working-directory: ebook-convert-rs
+        run: |
+          cargo build -p ebook-convert --features newspaper
+          cargo test -p ebook-convert -p convert-newspaper --features ebook-convert/newspaper --lib --bins
 
   build-release:
     name: Build (${{ matrix.name }})

@@ -167,6 +167,7 @@ fn generate_opf(book: &BookDocument, _options: &ConversionOptions) -> String {
         .unwrap_or("urn:uuid:00000000-0000-0000-0000-000000000000");
     let title = book.metadata.title().unwrap_or("Untitled");
     let language = book.metadata.language().unwrap_or("en");
+    let epub3 = book.epub3.as_ref();
 
     let mut xml = XmlBuilder::new();
     xml.open_tag(
@@ -174,7 +175,7 @@ fn generate_opf(book: &BookDocument, _options: &ConversionOptions) -> String {
         &[
             ("xmlns", "http://www.idpf.org/2007/opf"),
             ("unique-identifier", "bookid"),
-            ("version", "2.0"),
+            ("version", if epub3.is_some() { "3.0" } else { "2.0" }),
         ],
     );
 
@@ -191,7 +192,12 @@ fn generate_opf(book: &BookDocument, _options: &ConversionOptions) -> String {
     xml.text_element("dc:identifier", uid, &[("id", "bookid")]);
 
     for author in book.metadata.authors() {
-        xml.text_element("dc:creator", author, &[("opf:role", "aut")]);
+        // EPUB 3 has no opf:role attribute
+        let role: &[(&str, &str)] = match epub3 {
+            Some(_) => &[],
+            None => &[("opf:role", "aut")],
+        };
+        xml.text_element("dc:creator", author, role);
     }
 
     if let Some(desc) = book.metadata.description() {
@@ -202,6 +208,15 @@ fn generate_opf(book: &BookDocument, _options: &ConversionOptions) -> String {
     }
     if let Some(date) = book.metadata.date() {
         xml.text_element("dc:date", date, &[]);
+    }
+    if let Some(package) = epub3 {
+        xml.text_element(
+            "meta",
+            &package.modified,
+            &[("property", "dcterms:modified")],
+        );
+        // how EPUB 2 readers find the cover
+        xml.empty_tag("meta", &[("name", "cover"), ("content", &package.cover_id)]);
     }
 
     xml.close_tag("metadata");
@@ -218,14 +233,19 @@ fn generate_opf(book: &BookDocument, _options: &ConversionOptions) -> String {
     );
 
     for item in book.manifest.iter() {
-        xml.empty_tag(
-            "item",
-            &[
-                ("id", &item.id),
-                ("href", &item.href),
-                ("media-type", &item.media_type),
-            ],
-        );
+        let mut attrs = vec![
+            ("id", item.id.as_str()),
+            ("href", item.href.as_str()),
+            ("media-type", item.media_type.as_str()),
+        ];
+        if let Some(package) = epub3 {
+            if item.id == package.nav_id {
+                attrs.push(("properties", "nav"));
+            } else if item.id == package.cover_id {
+                attrs.push(("properties", "cover-image"));
+            }
+        }
+        xml.empty_tag("item", &attrs);
     }
     xml.close_tag("manifest");
 
@@ -267,8 +287,18 @@ fn generate_ncx(book: &BookDocument) -> String {
         .unwrap_or("urn:uuid:00000000-0000-0000-0000-000000000000");
     let title = book.metadata.title().unwrap_or("Untitled");
 
+    // the flat contents below are kept as they were for every book that does not ask for EPUB 3
+    let nested = book.epub3.is_some();
+    let depth = if nested {
+        toc_depth(&book.toc.entries).max(1).to_string()
+    } else {
+        "1".to_string()
+    };
+
     let mut xml = XmlBuilder::new();
-    xml.raw("<!DOCTYPE ncx PUBLIC \"-//NISO//DTD ncx 2005-1//EN\" \"http://www.daisy.org/z3986/2005/ncx-2005-1.dtd\">\n");
+    if !nested {
+        xml.raw("<!DOCTYPE ncx PUBLIC \"-//NISO//DTD ncx 2005-1//EN\" \"http://www.daisy.org/z3986/2005/ncx-2005-1.dtd\">\n");
+    }
     xml.open_tag(
         "ncx",
         &[
@@ -280,7 +310,7 @@ fn generate_ncx(book: &BookDocument) -> String {
     // Head
     xml.open_tag("head", &[]);
     xml.empty_tag("meta", &[("name", "dtb:uid"), ("content", uid)]);
-    xml.empty_tag("meta", &[("name", "dtb:depth"), ("content", "1")]);
+    xml.empty_tag("meta", &[("name", "dtb:depth"), ("content", &depth)]);
     xml.empty_tag("meta", &[("name", "dtb:totalPageCount"), ("content", "0")]);
     xml.empty_tag("meta", &[("name", "dtb:maxPageNumber"), ("content", "0")]);
     xml.close_tag("head");
@@ -293,8 +323,12 @@ fn generate_ncx(book: &BookDocument) -> String {
     // Nav map
     xml.open_tag("navMap", &[]);
     let mut play_order = 1;
-    for entry in book.toc.iter_depth_first() {
-        write_ncx_nav_point(&mut xml, entry, &mut play_order);
+    if nested {
+        write_ncx_tree(&mut xml, &book.toc.entries, &mut play_order);
+    } else {
+        for entry in book.toc.iter_depth_first() {
+            write_ncx_nav_point(&mut xml, entry, &mut play_order);
+        }
     }
     xml.close_tag("navMap");
 
@@ -302,18 +336,45 @@ fn generate_ncx(book: &BookDocument) -> String {
     xml.build()
 }
 
-fn write_ncx_nav_point(
+/// How many levels the contents have.
+fn toc_depth(entries: &[convert_core::book::TocEntry]) -> usize {
+    entries
+        .iter()
+        .map(|e| 1 + toc_depth(&e.children))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Each entry's children inside it, numbered in reading order.
+fn write_ncx_tree(
     xml: &mut XmlBuilder,
-    entry: &convert_core::book::TocEntry,
+    entries: &[convert_core::book::TocEntry],
     play_order: &mut u32,
 ) {
-    let id = format!("navPoint-{}", play_order);
-    let po = play_order.to_string();
+    for entry in entries {
+        open_ncx_nav_point(xml, entry, *play_order);
+        *play_order += 1;
+        write_ncx_tree(xml, &entry.children, play_order);
+        xml.close_tag("navPoint");
+    }
+}
+
+fn open_ncx_nav_point(xml: &mut XmlBuilder, entry: &convert_core::book::TocEntry, order: u32) {
+    let id = format!("navPoint-{}", order);
+    let po = order.to_string();
     xml.open_tag("navPoint", &[("id", &id), ("playOrder", &po)]);
     xml.open_tag("navLabel", &[]);
     xml.text_element("text", &entry.title, &[]);
     xml.close_tag("navLabel");
     xml.empty_tag("content", &[("src", &entry.href)]);
+}
+
+fn write_ncx_nav_point(
+    xml: &mut XmlBuilder,
+    entry: &convert_core::book::TocEntry,
+    play_order: &mut u32,
+) {
+    open_ncx_nav_point(xml, entry, *play_order);
     // Note: children are handled by the depth-first iterator already flattening them
     xml.close_tag("navPoint");
     *play_order += 1;
@@ -380,5 +441,84 @@ mod tests {
         assert!(tmp.exists());
         assert!(std::fs::metadata(&tmp).unwrap().len() > 0);
         std::fs::remove_file(&tmp).ok();
+    }
+
+    fn nested_book() -> BookDocument {
+        let mut book = make_test_book();
+        book.toc.entries[0].add_child(TocEntry::new("Part 1", "chapter1.xhtml#one"));
+        book.toc
+            .add(TocEntry::new("Chapter 2", "chapter1.xhtml#two"));
+        book.manifest.add(ManifestItem::new(
+            "cover",
+            "cover.jpg",
+            "image/jpeg",
+            ManifestData::Binary(vec![0]),
+        ));
+        book
+    }
+
+    /// Books that do not ask for EPUB 3, nested contents and all, come out as they always have.
+    #[test]
+    fn test_without_epub3_the_package_is_unchanged() {
+        let book = nested_book();
+        let opf = generate_opf(&book, &ConversionOptions::default());
+        assert!(opf.contains("version=\"2.0\""));
+        assert!(opf.contains("<dc:creator opf:role=\"aut\">Test Author</dc:creator>"));
+        for added in ["properties", "dcterms", "name=\"cover\""] {
+            assert!(!opf.contains(added), "{added}");
+        }
+        let ncx = generate_ncx(&book);
+        assert!(ncx.contains("<!DOCTYPE ncx"));
+        assert!(ncx.contains("<meta name=\"dtb:depth\" content=\"1\"/>"));
+        // every point is closed before the next one opens
+        let tags: Vec<&str> = ncx
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("<navPoint") || l.starts_with("</navPoint"))
+            .collect();
+        assert_eq!(tags.len(), 6);
+        for pair in tags.chunks(2) {
+            assert!(pair[0].starts_with("<navPoint") && pair[1] == "</navPoint>");
+        }
+    }
+
+    #[test]
+    fn test_epub3_package_nests_the_contents_and_names_nav_and_cover() {
+        let mut book = nested_book();
+        book.epub3 = Some(convert_core::book::Epub3 {
+            modified: "2026-01-01T00:00:00Z".to_string(),
+            nav_id: "ch1".to_string(),
+            cover_id: "cover".to_string(),
+        });
+        let opf = generate_opf(&book, &ConversionOptions::default());
+        assert!(opf.contains("version=\"3.0\""));
+        assert!(opf.contains("<meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta>"));
+        assert!(opf.contains("<meta name=\"cover\" content=\"cover\"/>"));
+        assert!(opf.contains("<dc:creator>Test Author</dc:creator>"));
+        assert!(opf.contains("media-type=\"application/xhtml+xml\" properties=\"nav\""));
+        assert!(opf.contains("media-type=\"image/jpeg\" properties=\"cover-image\""));
+        let ncx = generate_ncx(&book);
+        assert!(!ncx.contains("DOCTYPE"));
+        assert!(ncx.contains("<meta name=\"dtb:depth\" content=\"2\"/>"));
+        let tags: Vec<String> = ncx
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.contains("navPoint") || l.starts_with("<content"))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                "<navPoint id=\"navPoint-1\" playOrder=\"1\">",
+                "<content src=\"chapter1.xhtml\"/>",
+                "<navPoint id=\"navPoint-2\" playOrder=\"2\">",
+                "<content src=\"chapter1.xhtml#one\"/>",
+                "</navPoint>",
+                "</navPoint>",
+                "<navPoint id=\"navPoint-3\" playOrder=\"3\">",
+                "<content src=\"chapter1.xhtml#two\"/>",
+                "</navPoint>",
+            ]
+        );
     }
 }

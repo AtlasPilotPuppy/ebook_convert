@@ -8,7 +8,12 @@ license.workspace = true
 name = "ebook-convert-rs"
 path = "src/main.rs"
 
+[features]
+# Newspaper PDFs (`--newspaper PROFILE`). Off by default: without it convert-newspaper is not compiled.
+newspaper = ["dep:convert-newspaper"]
+
 [dependencies]
+convert-newspaper = { path = "../convert-newspaper", optional = true }
 convert-core = { path = "../convert-core" }
 convert-utils = { path = "../convert-utils" }
 convert-transforms = { path = "../convert-transforms" }

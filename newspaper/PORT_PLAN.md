@@ -110,6 +110,10 @@ For the book, compare the unzipped contents, not bytes: contents tree, reading o
 targets, image count and pixel sizes. Image bytes will differ (another JPEG encoder and resize filter, not
 compared yet). Then `epubcheck` and reading on the devices.
 
+**Book size: not handled in this port (open decision).** Large issues can pass the attachment limit of mail-to-device
+services (often 25 MB). If that matters, add an optional setting and choose then between splitting the issue and
+shrinking pictures.
+
 Port the 71 synthetic tests with the code they cover; they are the best statement of intent. CI already installs
 poppler. Fixtures stay synthetic.
 
@@ -118,6 +122,9 @@ Found in the container: **no `pdftocairo` anywhere** (Calibre bundles only `pdfi
 `pdftotext`); ingest and library conversion call `ebook-convert` by name; the web UI calls a stored full path;
 `/usr/local/bin` precedes `/usr/bin`. The image follows `latest`.
 
+- **Filing rule for either step.** Calibre-Web shows each publication as one series, stacked. Add the EPUB as a
+  second format of the book the PDF already has, keeping its title, series and series index (the index carries the
+  issue date). Never make a second book or title for the same publication, and never add a second import path.
 - **Step A, no change to Calibre-Web.** A host job converts newspaper PDFs and imports the EPUB with `calibredb`,
   as local scripts already do for other books. Rollback: stop the job. This can also be the permanent answer.
 - **Step B, dispatcher.** A short shell script named `ebook-convert`, mounted read-only into `/usr/local/bin`:

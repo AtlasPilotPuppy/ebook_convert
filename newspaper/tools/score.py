@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score the parser against hand-read answer keys (TRUTH_FORMAT.md).
 
-usage: score.py --split tune|holdout [--model none|lm|pair] [--json] [-v] [--data DIR]
+usage: score.py --split tune|holdout [--model none|lm|pair] [--json] [-v] [--data DIR] [--parser-cmd CMD]
 Data: $NEWS_DATA (or --data) holding pages.json and truth/<split>/<page name>.json. Only the labelled pages
 are parsed. Pages without a key are skipped and counted. For the holdout split only totals are printed.
 
@@ -25,7 +25,9 @@ The composite score, 0-100, is the plain mean of these percentages (those with n
   ad_recall       true advertisements at least half covered by reported ones that hold no story text
   jumps           "continued" pointers found with the right page label
 Seconds per page and model calls are reported beside it. --links also parses each of the split's issues whole
-and reports the share of page pointers that are joined or linked (not in the composite; for holdout a total)."""
+and reports the share of page pointers that are joined or linked (not in the composite; for holdout a total).
+--parser-cmd scores another parser: a command that takes the same profile and pages and writes the same JSON
+(PARITY.md). A non-zero exit counts as an empty parse. The key's words still come from pdftotext here."""
 import argparse
 import collections
 import difflib
@@ -37,11 +39,13 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 import unicodedata
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent.parent), str(pathlib.Path(__file__).resolve().parent)]
 
-from newsparse import extract, jumps, model, parse, profile
+import parsercmd  # noqa: E402
+from newsparse import extract, jumps, model, parse, profile  # noqa: E402
 
 PX = 0.72  # key pixels (100 dpi) -> points
 METRICS = ["completeness", "grouping", "stories_right", "reading_order", "headlines", "bylines", "captions",
@@ -335,23 +339,84 @@ def words_of(pdf, page):
     return [(x1 / extract.K, y1 / extract.K, x2 / extract.K, y2 / extract.K, t) for x1, y1, x2, y2, t in found]
 
 
-def issue_links(data, split, tier="none"):
+class Direct:
+    """The parser of this repository, called in this process."""
+
+    def __init__(self, tier):
+        self.scorer = model.Scorer(tier)
+
+    def output(self, pdf, paper, numbers=None):
+        """The issue's parse as TRUTH_FORMAT.md writes it."""
+        return parse.to_json(parse.parse(pdf, profile.load(paper), numbers, scorer=self.scorer))
+
+    def followed(self, pdf, paper):
+        """(page pointers followed, page pointers) over a whole issue."""
+        return jumps.followed(parse.parse(pdf, profile.load(paper), scorer=self.scorer).articles)
+
+    @property
+    def tier(self):
+        return self.scorer.tier
+
+    @property
+    def calls(self):
+        return self.scorer.calls
+
+    def report(self, error):
+        traceback.print_exc()
+
+    def close(self):
+        self.scorer.close()
+
+
+class Command:
+    """Another parser, run as a command for each issue."""
+
+    def __init__(self, cmd, tier):
+        self.cmd, self.tier, self.calls = cmd, tier, 0
+
+    def output(self, pdf, paper, numbers=None):
+        data = parsercmd.parse(self.cmd, pdf, profile.find(paper).resolve(), numbers, self.tier)
+        stats = data.get("stats") or {}
+        self.calls += stats.get("model_calls", 0)
+        self.tier = stats.get("model", self.tier)
+        return data
+
+    def followed(self, pdf, paper):
+        calls = self.calls
+        data = self.output(pdf, paper)
+        self.calls = calls  # like the direct run, link parsing does not count
+        return jumps.followed([types.SimpleNamespace(
+            joined=a["joined"], tail_continues=a["tail_continues"], continues_to=a["continues_to"],
+            continued_from=a["continued_from"], link=a["linked_article"]) for a in data["articles"]])
+
+    def report(self, error):
+        print(f"{error}\n{getattr(error, 'stderr', '')[-4000:]}", file=sys.stderr)
+
+    def close(self):
+        pass
+
+
+def parser_for(tier, parser_cmd):
+    return Command(parser_cmd, tier) if parser_cmd else Direct(tier)
+
+
+def issue_links(data, split, tier="none", parser_cmd=None):
     """(pointers followed, pointers) over the whole issues that have pages in the split."""
     listed = json.loads((pathlib.Path(data) / "pages.json").read_text())
-    scorer, good, total = model.Scorer(tier), 0, 0
+    parser, good, total = parser_for(tier, parser_cmd), 0, 0
     try:
         for paper, pdf in sorted({(p["paper"], p["pdf"]) for p in listed if p["split"] == split}):
             try:
-                g, t = jumps.followed(parse.parse(pdf, profile.load(paper), scorer=scorer).articles)
+                g, t = parser.followed(pdf, paper)
             except Exception:  # details could quote a held-out page
                 continue
             good, total = good + g, total + t
     finally:
-        scorer.close()
+        parser.close()
     return good, total
 
 
-def run(data, split, tier="none", verbose=False):
+def run(data, split, tier="none", verbose=False, parser_cmd=None):
     data = pathlib.Path(data)
     listed = json.loads((data / "pages.json").read_text())
     secret = split == "holdout"
@@ -374,11 +439,11 @@ def run(data, split, tier="none", verbose=False):
 
     total, seen, unseen = new_tally(), new_tally(), new_tally()
     papers, pages_done, failed, seconds = collections.defaultdict(new_tally), 0, 0, 0.0
-    scorer = model.Scorer(tier)
+    parser = parser_for(tier, parser_cmd)
     try:
         for (paper, pdf), items in sorted(groups.items()):
             try:
-                prof = profile.load(paper)
+                profile.load(paper)
                 if os.environ.get("NEWS_PROFILES"):  # a missing draft falls back to the repository's: say which is used
                     print(f"profile for {paper}: {profile.find(paper)}", file=sys.stderr)
             except FileNotFoundError:
@@ -387,12 +452,12 @@ def run(data, split, tier="none", verbose=False):
             numbers = [p["page"] for p, _ in items]
             started = time.monotonic()
             try:
-                output = parse.to_json(parse.parse(pdf, prof, numbers, scorer=scorer))
-            except Exception:  # scored as an empty parse; details could quote the page
+                output = parser.output(pdf, paper, numbers)
+            except Exception as e:  # scored as an empty parse; details could quote the page
                 failed += len(items)
                 output = dict(pages=[], articles=[])
                 if not secret:
-                    traceback.print_exc()
+                    parser.report(e)
             seconds += time.monotonic() - started
             for p, key in items:
                 tally = new_tally()
@@ -413,11 +478,11 @@ def run(data, split, tier="none", verbose=False):
                     for n in notes:
                         print(f"    {n}", file=sys.stderr)
     finally:
-        scorer.close()
+        parser.close()
 
-    result = dict(split=split, model=scorer.tier, pages=pages_done, missing_keys=missing, no_profile=unprofiled,
+    result = dict(split=split, model=parser.tier, pages=pages_done, missing_keys=missing, no_profile=unprofiled,
                   failed=failed, seconds_per_page=round(seconds / pages_done, 2) if pages_done else None,
-                  model_calls=scorer.calls, **summarise(total))
+                  model_calls=parser.calls, **summarise(total))
     if secret:  # totals only; the paper never tuned on is totalled apart
         result["seen_papers_composite"] = summarise(seen)["composite"]
         result["unseen_paper"] = {k: v for k, v in summarise(unseen).items() if k != "counts"}
@@ -434,12 +499,13 @@ def main():
     ap.add_argument("--links", action="store_true", help="also parse whole issues and report pointers followed")
     ap.add_argument("-v", "--verbose", action="store_true", help="what was missed on each page (tune only)")
     ap.add_argument("--data", default=os.environ.get("NEWS_DATA"), help="default $NEWS_DATA")
+    ap.add_argument("--parser-cmd", metavar="CMD", help="score this command instead of the parser here (PARITY.md)")
     args = ap.parse_args()
     if not args.data:
         ap.error("set NEWS_DATA or give --data")
-    r = run(args.data, args.split, args.model, args.verbose)
+    r = run(args.data, args.split, args.model, args.verbose, args.parser_cmd)
     if args.links:
-        r["links"] = issue_links(args.data, args.split, args.model)
+        r["links"] = issue_links(args.data, args.split, args.model, args.parser_cmd)
     if args.json:
         print(json.dumps(r, indent=1))
         return

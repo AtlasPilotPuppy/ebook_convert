@@ -837,7 +837,7 @@ def sold_page(lines, height, prof):
     return rest if story < 0.1 * sum(len(l.text) for l in rest) else []
 
 
-def parse_page(page, prof, house, issue_colw, scorer, banners=(), running_heads=()):
+def parse_page(page, prof, house, issue_colw, scorer, banners=(), running_heads=(), trace=None):
     colw = column_width(page.runs, prof) or issue_colw
     total = page.width * page.height
     blocks = []
@@ -854,6 +854,8 @@ def parse_page(page, prof, house, issue_colw, scorer, banners=(), running_heads=
     lines = build(page.runs, prof, colw, vr)
     for l in lines:
         l.obj = page.objects.get(l.order)
+    if trace:
+        trace.lines(page.num, colw, mine, images, hr, vr, lines)
     sold = media.classified(lines, prof)
     listed, face = notices.find(lines, prof, colw, hr)
     if listed:  # their face is the paper's own on this page, and their lines are spoken for
@@ -1011,6 +1013,8 @@ def parse_page(page, prof, house, issue_colw, scorer, banners=(), running_heads=
         body.append(l)
 
     stories = group.group(headings, body, colw, hr, vr) if body else []
+    if trace:
+        trace.grouped(page.num, headings, stories)
     for n in listed:
         head = group.Heading([n.name], n.name.box, n.name.text, n.name.size, end=n.name.y2)
         frames = []
@@ -1057,6 +1061,8 @@ def parse_page(page, prof, house, issue_colw, scorer, banners=(), running_heads=
         if n >= 100 or s.head and n >= 25 or s in out_of or s in into:
             keep.append(i)
     stories, texts, placed, paras = ([x[i] for i in keep] for x in (stories, texts, placed, paras))
+    if trace:
+        trace.final(page.num, stories)
 
     articles = []
     for i, s in enumerate(stories):
@@ -1191,27 +1197,36 @@ def name_sections(results):
         r.section = section
 
 
-def parse(pdf, prof, pages=None, tier="none", scorer=None):
-    """-> Issue. pages: page numbers, default all. prof: a loaded profile or a name."""
+def parse(pdf, prof, pages=None, tier="none", scorer=None, trace=None):
+    """-> Issue. pages: page numbers, default all. prof: a loaded profile or a name. trace: a dump.Trace to record
+    the intermediate stages in."""
     started = time.monotonic()
     if isinstance(prof, str):
         prof = profile.load(prof)
     doc = extract.Document(pdf, pages)
     loaded = doc.load()
+    if trace:
+        trace.extract(loaded)
     house = media.house_families(loaded, prof)
     widths = [w for p in loaded if (w := column_width(p.runs, prof))]
     colw = statistics.median(widths) if widths else 190.0
-    prof = with_second_faces(prof, second_faces(loaded, prof, house, colw))
+    second = second_faces(loaded, prof, house, colw)
+    prof = with_second_faces(prof, second)
     heads = running_faces(loaded, prof)
-    prof = with_faces(prof, [f for f in sibling_heads(loaded, prof) if f not in heads], "head")
+    siblings = [f for f in sibling_heads(loaded, prof) if f not in heads]
+    prof = with_faces(prof, siblings, "head")
     banners = banner_faces(loaded, prof, house)
+    if trace:
+        trace.issue(colw, house, second, siblings, heads, banners)
     own = scorer is None
     scorer = scorer or model.Scorer(tier)
     before = scorer.calls
     results = {}
     try:
         for p in loaded:
-            results[p.num] = parse_page(p, prof, house, colw, scorer, banners, heads)
+            results[p.num] = parse_page(p, prof, house, colw, scorer, banners, heads, trace)
+            if trace:
+                trace.page(results[p.num])
     finally:
         if own:
             scorer.close()
@@ -1235,12 +1250,15 @@ def to_json(issue):
         return [round(v / extract.K, 1) for v in box]
 
     return dict(
-        pages=[dict(page=n, blocks=[dict(type=b.type, box=points(b.box), text=b.text,
-                                         article=b.article.id if b.article else None) for b in r.blocks])
+        pages=[dict(page=n, printed=r.printed,
+                    blocks=[dict(type=b.type, box=points(b.box), text=b.text,
+                                 article=b.article.id if b.article else None) for b in r.blocks])
                for n, r in sorted(issue.pages.items())],
         articles=[dict(id=a.id, section=a.section, headline=a.headline, deck=a.deck, byline=a.byline,
                        paragraphs=[p for p, _ in a.paragraphs],
                        images=[dict(box=points(i["box"]), caption=i["caption"], credit=i["credit"],
                                     after_paragraph=i["after_paragraph"]) for i in a.images],
                        continues_to=a.continues_to, continued_from=a.continued_from,
-                       linked_article=a.link.id if a.link else None) for a in issue.articles])
+                       joined=a.joined, tail_continues=a.tail_continues,
+                       linked_article=a.link.id if a.link else None) for a in issue.articles],
+        stats=dict(model=issue.model, model_calls=issue.model_calls))

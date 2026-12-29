@@ -27,11 +27,17 @@ Read them from the printed page alone, never from parser output.
 JSON with boxes in PDF points from the top-left of the media box (answer-key pixels × 0.72).
 
 ```json
-{"pages": [{"page": 3, "blocks": [{"type": "body", "box": [0,0,0,0], "text": "...", "article": "a1"}]}],
+{"pages": [{"page": 3, "printed": "A3", "blocks": [{"type": "body", "box": [0,0,0,0], "text": "...", "article": "a1"}]}],
  "articles": [{"id": "a1", "section": "", "headline": "", "deck": [], "byline": "", "paragraphs": [],
                "images": [{"box": [0,0,0,0], "caption": "", "credit": "", "after_paragraph": 0}],
-               "continues_to": null, "continued_from": null, "linked_article": null}]}
+               "continues_to": null, "continued_from": null, "joined": false, "tail_continues": null,
+               "linked_article": null}],
+ "stats": {"model": "none", "model_calls": 0}}
 ```
 
 Block types: `headline, deck, byline, body, caption, credit, photo, ad, table, jump_out, jump_in, section, other`.
 Body blocks of one article appear in reading order.
+
+`printed` is the page label read off that page itself, or null. `joined`: a continuation was appended to the article;
+`tail_continues` is then the pointer at the end of the appended part, or null. `stats` names the model tier that ran
+and how often it was asked.

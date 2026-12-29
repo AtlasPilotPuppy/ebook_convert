@@ -412,10 +412,9 @@ fn build_image_page_xhtml(page_num: u32, text: &str, image_hrefs: &[String]) -> 
 fn decode_pdf_string(raw: &[u8]) -> String {
     // UTF-16BE: starts with BOM 0xFE 0xFF
     if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
-        let chars: Vec<u16> = raw[2..]
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-            .collect();
+        // an odd byte at the end is left out
+        let (pairs, _) = raw[2..].as_chunks::<2>();
+        let chars: Vec<u16> = pairs.iter().map(|&pair| u16::from_be_bytes(pair)).collect();
         return String::from_utf16_lossy(&chars);
     }
 

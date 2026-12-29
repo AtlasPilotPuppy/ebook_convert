@@ -1,0 +1,30 @@
+[package]
+name = "convert-newspaper"
+description = "Born-digital newspaper PDFs to articles and ebooks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+convert-core = { path = "../convert-core" }
+fast_image_resize.workspace = true
+jpeg-encoder = "0.7"
+uuid = { workspace = true, features = ["v5"] }
+thiserror.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+rayon.workspace = true
+fancy-regex = "0.22"
+indexmap = { version = "2", features = ["serde"] }
+miniz_oxide = "0.9"
+quick-xml = "0.43"
+regex = "1"
+roxmltree = "0.21"
+tempfile = "3"
+toml = { version = "1.2", features = ["preserve_order"] }
+
+[dev-dependencies]
+flate2 = "1.1"

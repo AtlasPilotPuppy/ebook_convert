@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from . import epub, parse, profile
+from . import dump, epub, parse, profile
 
 
 def pages_arg(value):
@@ -25,12 +25,17 @@ def main(argv=None):
         p.add_argument("--model", choices=["none", "lm", "pair"], default="none", help="small models, asked only about doubtful places (none by default: they showed no gain)")
         p.add_argument("--ads", choices=["include", "exclude"], default="include")
         p.add_argument("-o", "--output", required=True)
+        if name == "parse":
+            p.add_argument("--dump", metavar="DIR", help="also write the intermediate stages there (PARITY.md)")
         if name == "epub":
             p.add_argument("--title", help="book title; default from the profile and file name")
     args = ap.parse_args(argv)
     try:
         prof = profile.load(args.profile)
-        issue = parse.parse(args.pdf, prof, args.pages, args.model)
+        trace = dump.Trace() if getattr(args, "dump", None) else None
+        issue = parse.parse(args.pdf, prof, args.pages, args.model, trace=trace)
+        if trace:
+            trace.write(args.dump)
     except (FileNotFoundError, ValueError) as e:
         sys.exit(f"newsparse: {e}")
     if args.command == "parse":
@@ -38,7 +43,7 @@ def main(argv=None):
         if args.ads == "exclude":
             for page in data["pages"]:
                 page["blocks"] = [b for b in page["blocks"] if b["type"] != "ad"]
-        with open(args.output, "w") as f:
+        with open(args.output, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
     else:
         epub.write(issue, args.output, ads=args.ads == "include", title=args.title)

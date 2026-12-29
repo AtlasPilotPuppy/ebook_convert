@@ -19,6 +19,28 @@ members = [
     "crates/convert-output-mobi",
     "crates/convert-output-html",
     "crates/convert-output-txt",
+    "crates/convert-newspaper",
+]
+# convert-newspaper is left out so that a build without the CLI feature `newspaper` does not compile it
+default-members = [
+    "crates/ebook-convert",
+    "crates/convert-core",
+    "crates/convert-transforms",
+    "crates/convert-utils",
+    "crates/convert-input-epub",
+    "crates/convert-input-html",
+    "crates/convert-input-mobi",
+    "crates/convert-input-txt",
+    "crates/convert-input-docx",
+    "crates/convert-input-fb2",
+    "crates/convert-input-rtf",
+    "crates/convert-input-odt",
+    "crates/convert-input-pdf",
+    "crates/convert-output-epub",
+    "crates/convert-output-pdf",
+    "crates/convert-output-mobi",
+    "crates/convert-output-html",
+    "crates/convert-output-txt",
 ]
 
 [workspace.package]

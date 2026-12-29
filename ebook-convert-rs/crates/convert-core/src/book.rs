@@ -29,6 +29,21 @@ pub struct BookDocument {
     pub version: String,
     /// Base directory for resolving relative paths
     pub base_path: Option<PathBuf>,
+    /// Set by an input that wants an EPUB 3 package. `None`, the default, leaves the EPUB writer's output as it
+    /// has always been.
+    pub epub3: Option<Epub3>,
+}
+
+/// What an EPUB 3 package says beyond the rest of the book. With it the EPUB writer also nests the contents of
+/// the NCX.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Epub3 {
+    /// `dcterms:modified`, as `2026-01-01T00:00:00Z`.
+    pub modified: String,
+    /// The manifest id of the navigation document.
+    pub nav_id: String,
+    /// The manifest id of the cover image.
+    pub cover_id: String,
 }
 
 impl BookDocument {
@@ -42,6 +57,7 @@ impl BookDocument {
             uid: None,
             version: "2.0".to_string(),
             base_path: None,
+            epub3: None,
         }
     }
 }
