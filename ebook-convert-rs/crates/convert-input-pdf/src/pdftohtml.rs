@@ -33,7 +33,7 @@ pub struct TextElement {
 }
 
 impl TextElement {
-    /// Extract plain text (strip HTML tags).
+    /// Extract plain text (strip HTML tags and decode the escaped characters).
     pub fn inner_text(&self) -> String {
         let mut result = String::with_capacity(self.inner_html.len());
         let mut in_tag = false;
@@ -45,7 +45,11 @@ impl TextElement {
                 _ => {}
             }
         }
+        // the reverse of `escape_xml_text`; `&amp;` last, so that "&amp;lt;" stays "&lt;"
         result
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
     }
 }
 
@@ -509,8 +513,8 @@ fn parse_pdftohtml_xml(xml: &str) -> Result<(Vec<FontSpec>, Vec<PdfPage>, Vec<Ou
             Ok(Event::Text(ref e)) => {
                 if in_text {
                     if let Ok(text) = e.unescape() {
-                        // Escape for embedding in our inner_html
-                        text_html.push_str(&text);
+                        // inner_html goes into the XHTML pages as it is, so text must be escaped again
+                        text_html.push_str(&convert_utils::xml::escape_xml_text(&text));
                     }
                 }
                 // Handle outline item text
@@ -658,7 +662,11 @@ fn parse_attrs(e: &quick_xml::events::BytesStart) -> std::collections::HashMap<S
     let mut map = std::collections::HashMap::new();
     for attr in e.attributes().flatten() {
         let key = String::from_utf8_lossy(attr.key.local_name().as_ref()).to_string();
-        let value = String::from_utf8_lossy(&attr.value).to_string();
+        // decoded here, so that whoever writes a value out escapes it exactly once
+        let value = attr
+            .unescape_value()
+            .map(|v| v.into_owned())
+            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
         map.insert(key, value);
     }
     map
@@ -739,6 +747,26 @@ mod tests {
         assert_eq!(outline[0].page, 1);
         assert_eq!(outline[1].title, "Chapter 1");
         assert_eq!(outline[1].page, 5);
+    }
+
+    #[test]
+    fn test_markup_characters_in_page_text_stay_text() {
+        let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<pdf2xml>
+<page number="1" width="612" height="792">
+<fontspec id="0" size="11" family="Times" color="#000000"/>
+<text top="100" left="50" width="200" height="14" font="0">R&amp;D: <b>x &lt; y</b> &gt; z &#38; <a href="http://e.com/?a=1&amp;b=2">more</a></text>
+</page>
+</pdf2xml>"##;
+
+        let (_, pages, _) = parse_pdftohtml_xml(xml).unwrap();
+        let text = &pages[0].text_elements[0];
+
+        assert_eq!(
+            text.inner_html,
+            r#"R&amp;D: <b>x &lt; y</b> &gt; z &amp; <a href="http://e.com/?a=1&amp;b=2">more</a>"#
+        );
+        assert_eq!(text.inner_text(), "R&D: x < y > z & more");
     }
 
     #[test]
